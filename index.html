@@ -27,7 +27,7 @@ button{font:inherit;color:inherit}
 .sub{margin:4px 0 0;color:var(--mut)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,12px) 32px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 @media(min-width:900px){.wrap{grid-template-columns:minmax(0,440px) minmax(0,1fr);align-items:start}.boardcol{position:sticky;top:12px}}
-@media(max-width:899px){body.ph-draft .panel,body.ph-tour .panel{order:-1}}
+@media(max-width:899px){body.ph-draft .panel,body.ph-tour .panel,body.ph-series .panel,body.ph-handoff .panel{order:-1}}
 .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:10px}
 .st{background:var(--pan);border-radius:12px;padding:6px 2px;text-align:center}
 .st b{display:block;font:22px/1.15 'Russo One',sans-serif}
@@ -370,7 +370,7 @@ function stats(L,cp,sty){
 SQ.forEach(s=>{const L=best(s);s.team={name:TEAMS[s.c]+' '+s.y,c:s.c,...stats(L,22,1),tempo:1,ro:L.map((x,k)=>({...x,k}))}});
 
 let st=null,ui={mode:'C'};
-const showR=()=>!st||st.mode!=='A'||st.phase==='tour';
+const showR=()=>true;
 const used=()=>new Set(st.L.filter(Boolean).map(x=>x.p.n));
 const freeFor=p=>SL.map((_,k)=>k).filter(k=>!st.L[k]&&eff(p,k)!=null);
 const filled=()=>st.L.filter(Boolean).length;
@@ -378,7 +378,7 @@ const today=()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()+1
 const newCode=()=>{const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<5;i++)s+=A[Math.floor(Math.random()*A.length)];return s};
 const slotName=k=>SL[k].t==='G'?'Вратарь':`${SL[k].l}-я пятёрка · ${PN[SL[k].t]}`;
 
-function start(seed){st={seed,mode:seed[0]==='A'?'A':'C',daily:seed[0]==='D',k:0,rr:seed[0]==='A'?1:3,drawn:[],L:Array(11).fill(null),style:1,phase:'draft',runs:0,cur:0,sel:null,pick:null,pop:-1};draw();render();scrollTo({top:0,behavior:reduce?'auto':'smooth'})}
+function start(seed){const S=seed[0]==='S';st={seed,mode:S?'S':'C',daily:false,k:0,rr:3,drawn:[],L:Array(11).fill(null),style:1,phase:'draft',runs:0,cur:0,sel:null,pick:null,pop:-1,turn:S?1:0,P:S?[]:null};draw();render();scrollTo({top:0,behavior:reduce?'auto':'smooth'})}
 function draw(){const u=used(),ok=s=>s.pl.some(p=>!u.has(p.n)&&freeFor(p).length);const r=rngOf(st.seed+'|'+filled()+'|'+st.k);const i0=Math.floor(r()*SQ.length);
  for(let t=0;t<SQ.length;t++){const j=(i0+t)%SQ.length;if(!st.drawn.includes(j)&&ok(SQ[j])){st.cur=j;st.drawn.push(j);return}}st.cur=i0}
 
@@ -386,7 +386,11 @@ function openSheet(t,b){$('#shT').textContent=t;$('#shB').innerHTML=b;$('#sheet'
 function closeSheet(){$('#sheet').hidden=true;document.body.classList.remove('lock');st&&(st.sel=null)}
 function selectPlayer(p){st.pick=st.pick===p?null:p;render();if(st.pick){const el=$('#rink');el&&el.scrollIntoView({behavior:reduce?'auto':'smooth',block:'center'})}}
 function place(k){const p=st.pick;if(!p||st.L[k]||eff(p,k)==null)return;st.L[k]={p,r:eff(p,k)};st.pop=k;st.pick=null;st.k=0;
- if(filled()>=11){st.phase='ready';render()}else{draw();render();const el=$('#panel');el&&el.scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'})}}
+ if(filled()>=11){if(st.mode==='S')seriesDraftDone();else{st.phase='ready';render()}}else{draw();render();const el=$('#panel');el&&el.scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'})}}
+function seriesDraftDone(){st.P.push({L:st.L,style:1});
+ if(st.P.length<2){st.turn=2;st.L=Array(11).fill(null);st.pick=null;st.drawn=[];st.k=0;st.rr=3;st.phase='handoff';render()}
+ else{st.phase='series';st.series={wins:[0,0],G:[],gi:0,stage:'setup'};render()}}
+function pHandoff(){return`<h2 class="ph">Состав готов</h2><p class="lead">Игрок ${st.turn-1} собрал свою пятёрку. Передайте устройство игроку ${st.turn} — теперь он выбирает свой состав.</p><button class="btn big" data-act="handoffGo">Игрок ${st.turn}, начать драфт</button>`}
 function openMove(k){const x=st.L[k];st.sel={mv:k};const ks=SL.map((_,j)=>j).filter(j=>j!==k&&eff(x.p,j)!=null&&(!st.L[j]||eff(st.L[j].p,k)!=null));
  openSheet(x.p.n,`<p class="why">Сейчас: ${slotName(k)}. Переставить или поменять местами:</p><div class="opts">${ks.map(j=>{const y=st.L[j];return`<button class="opt" data-act="move" data-k="${j}"><span>${slotName(j)} (${SL[j].a})${y?`<small style="color:var(--mut)">поменять с: ${esc(y.p.sn)}</small>`:'<small style="color:var(--mut)">свободно</small>'}</span><b>${showR()?eff(x.p,j):''}</b></button>`}).join('')}</div>`)}
 function doMove(j){const k=st.sel&&st.sel.mv;if(k==null)return;const x=st.L[k],y=st.L[j];st.L[j]={p:x.p,r:eff(x.p,j)};st.L[k]=y?{p:y.p,r:eff(y.p,k)}:null;st.pop=j;closeSheet();if(st.phase==='ready'&&filled()<11){st.phase='draft';st.k=0;draw()}render()}
@@ -434,13 +438,15 @@ function runTour(){stopLive();st.T=tourney(st.seed+'|T|'+st.runs);st.rev=0;st.ph
  const T=st.T,w=T.G.filter(g=>g.m.ga>g.m.gb).length,rec={place:T.place,w,n:T.G.length},b=LS.get('dp_best');
  if(!b||rec.place<b.place||(rec.place===b.place&&rec.w>b.w))LS.set('dp_best',rec);
  if(T.place===1)LS.set('dp_gold',(LS.get('dp_gold')||0)+1);
- if(st.daily&&st.runs===0&&!LS.get('dp_d'+st.seed))LS.set('dp_d'+st.seed,rec);
  scrollTo({top:0});render()}
 let LV=null,LT=null,SPD=1;
 function stopLive(){clearInterval(LT);LT=null;LV=null}
-function startLive(){if(!st||st.phase!=='tour'||st.rev>=st.T.G.length)return;clearInterval(LT);LV={i:st.rev,g:st.T.G[st.rev],t0:performance.now(),acc:0,last:''};render();updLive(0);LT=setInterval(tickLive,100)}
+function startLive(g){if(!st||LV)return;clearInterval(LT);LV={g,t0:performance.now(),acc:0,last:''};render();updLive(0);LT=setInterval(tickLive,100)}
 function tickLive(){if(!LV)return;const f=Math.min(1,(LV.acc+(performance.now()-LV.t0)*SPD)/10000);updLive(f);if(f>=1)endLive()}
-function endLive(){clearInterval(LT);LT=null;LV=null;st.rev++;render()}
+function endLive(){clearInterval(LT);LT=null;const g=LV.g;LV=null;
+ if(st.mode==='S'){const S=st.series,win=g.m.ga>g.m.gb;S.G.push(g);S.wins[win?0:1]++;S.gi++;S.stage=S.gi>=5?'done':'setup'}
+ else st.rev++;
+ render()}
 function toggleSpd(){if(LV){LV.acc+=(performance.now()-LV.t0)*SPD;LV.t0=performance.now()}SPD=SPD===1?2:SPD===2?4:1;render()}
 const scoreAt=(m,gt)=>{let a=0,b=0;m.E.forEach(e=>{if(e.k==='g'&&e.t<=gt)e.s?b++:a++});return[a,b]};
 const gtAt=(f,m)=>{const extra=m.dur-60;if(extra<=0)return f*60;const rs=.6;return f<=rs?f/rs*60:60+(f-rs)/(1-rs)*extra};
@@ -476,9 +482,9 @@ function drawChem(){const rink=$('#rink');if(!rink||!st||filled()<2)return;
   svg.insertAdjacentHTML('beforeend',`<line x1="${pa[0].toFixed(1)}" y1="${pa[1].toFixed(1)}" x2="${pb[0].toFixed(1)}" y2="${pb[1].toFixed(1)}" stroke="${col}" stroke-width="${bonus===3?3:1.6}" stroke-linecap="round" opacity="${bonus===3?.85:.55}"/>`)})}
 addEventListener('resize',()=>{clearTimeout(drawChem.t);drawChem.t=setTimeout(()=>{if(st)drawChem()},150)});
 
-function pSetup(){const b=LS.get('dp_best'),g=LS.get('dp_gold')||0,d=LS.get('dp_dD'+today());
- const modes=[['C','Классика','рейтинги видны · 3 переброса'],['A','Знаток','рейтинги скрыты до турнира · 1 переброс'],['D','Ежедневный вызов',d?'сегодня сыграно: '+PLACE[d.place][0].toLowerCase()+', побед '+d.w+' из '+d.n:'одинаковые сборные у всех — до полуночи']];
- return`<h2 class="ph">Новый драфт</h2><p class="lead">В каждом раунде выпадает сборная с конкретного чемпионата мира — возьми из неё одного игрока. Одиннадцать раундов: две пятёрки и вратарь. Потом турнир: группа из восьми команд разных эпох и плей-офф.</p>
+function pSetup(){const b=LS.get('dp_best'),g=LS.get('dp_gold')||0;
+ const modes=[['C','Классика','рейтинги видны · 3 переброса'],['S','Суперсерия','вдвоём на одном устройстве · каждый собирает свой состав, затем 5 матчей подряд — перед каждым можно сменить тактику']];
+ return`<h2 class="ph">Новый драфт</h2><p class="lead">${ui.mode==='S'?'Два игрока по очереди собирают свои составы — каждый проходит одиннадцать раундов, затем вы играете друг с другом серию из 5 матчей.':'В каждом раунде выпадает сборная с конкретного чемпионата мира — возьми из неё одного игрока. Одиннадцать раундов: две пятёрки и вратарь. Потом турнир: группа из восьми команд разных эпох и плей-офф.'}</p>
  <div class="modes">${modes.map(([k,t,s])=>`<button class="mode" data-act="mode" data-m="${k}" aria-pressed="${ui.mode===k}"><b>${t}</b><span>${s}</span></button>`).join('')}</div>
  <button class="btn big" data-act="start">Начать драфт</button>
  <div class="codebox"><label for="codeIn">Играть по коду друга — те же сборные в тех же раундах</label><div class="row"><input id="codeIn" autocomplete="off" placeholder="например, C7KQ2X"><button class="btn sec" data-act="code">Играть</button></div><p id="codeErr" class="why"></p></div>
@@ -486,7 +492,7 @@ function pSetup(){const b=LS.get('dp_best'),g=LS.get('dp_gold')||0,d=LS.get('dp_
  ${b?`<p class="why">Лучший результат: ${PLACE[b.place][0].toLowerCase()}, побед ${b.w} из ${b.n}${g?` · золотых медалей: ${g}`:''}.</p>`:''}`}
 function pDraft(){const s=SQ[st.cur],u=used(),h=showR();
  const sec=(pos,t)=>{let ps=s.pl.filter(p=>p.pos===pos);ps=h?ps.sort((a,b)=>b.r-a.r):ps.sort((a,b)=>a.sn.localeCompare(b.sn));return`<div class="sec"><h3>${t}</h3>${ps.map(p=>{const i=s.pl.indexOf(p),dup=u.has(p.n),nf=!freeFor(p).length,sel=st.pick===p;return`<button class="pl ${h?tier(p.r):''}${sel?' sel':''}" data-act="pick" data-p="${i}" ${dup||nf?'disabled':''}><span class="chip">${h?p.r:'?'}</span><span class="nm">${esc(p.n)}</span><span class="ps">${dup?'уже в составе':nf?'нет места':SPS[p.sp]}</span></button>`}).join('')}</div>`};
- return`<div class="drhead"><span>Раунд <b>${filled()+1}</b> из 11</span><span>${st.daily?'Ежедневный вызов · ':st.mode==='A'?'Знаток · ':''}код ${esc(st.seed)}</span></div>
+ return`${st.mode==='S'?`<p class="ks">Игрок ${st.turn} собирает состав</p>`:''}<div class="drhead"><span>Раунд <b>${filled()+1}</b> из 11</span><span>код ${esc(st.seed)}</span></div>
  <div class="draw">${flag(s.c)}<div><h2>${TEAMS[s.c]}${s.ty==='OL'?rings():''}</h2><p>${tourName(s)}${s.m?` <span class="tag m${s.m}">${MED[s.m]}</span>`:''}</p></div><button class="btn sec" data-act="reroll" ${st.rr?'':'disabled'}>Перебросить · ${st.rr}</button></div>
  ${sec('G','Вратари')}${sec('D','Защитники')}${sec('F','Нападающие')}`}
 function pReady(){const cp=chem(st.L),S=[['Оборона','меньше голов, крепче у своих ворот'],['Баланс','без перекосов'],['Атака','больше бросков и голов в обе стороны']];
@@ -496,20 +502,34 @@ function pReady(){const cp=chem(st.L),S=[['Оборона','меньше гол�
 const PER=['1-й период','2-й период','3-й период','Овертайм'];
 const perOf=t=>t<=20?0:t<=40?1:t<=60?2:3;
 const clk=t=>{const p=perOf(t),s=Math.round((p<3?t-20*p:t-60)*60);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
-function evRow(m,e){const fl=e.s?flag(m.b.c):'',cl=e.s?'op':'us';
+function evRow(m,e){const fl=e.s&&m.b.c?flag(m.b.c):'',cl=e.s?'op':'us';
  if(e.k==='g')return`<li class="g ${cl}"><span>${clk(e.t)}</span><span>${fl}<b>${e.p?esc(e.p.p.sn):'Гол'}</b>${e.as&&e.as.length?' ('+e.as.map(a=>esc(a.p.sn)).join(', ')+')':''}${e.tag?` <em>${e.tag}</em>`:''}</span><span class="sa">${e.sc[0]}:${e.sc[1]}</span></li>`;
  return`<li class="pn ${cl}"><span>${clk(e.t)}</span><span>${fl}${e.p?esc(e.p.p.sn):''} — ${e.lab} мин, ${e.why}</span><span></span></li>`}
 function logHTML(m,gt,fin){let h='';const soT=60+m.ot,top=m.x?3:2;
  for(let p=0;p<=top;p++){if(gt<p*20&&!(p===0))break;h+=`<li class="ph">${PER[p]}</li>`;m.E.filter(e=>!e.so&&e.t<=gt&&perOf(e.t)===p).forEach(e=>h+=evRow(m,e))}
- if(m.so&&gt>soT){h+=`<li class="ph">Серия буллитов</li>`;const n=m.so.length;m.so.forEach((a,j)=>{if(gt>=soT+3*(j+1)/(n+1))h+=`<li class="${a.s?'op':'us'}"><span>${Math.floor(j/2)+1}-й</span><span>${a.s?flag(m.b.c):''}${esc(a.p.p.sn)} — ${a.ok?'<b>забил</b>':'не забил'}</span><span></span></li>`})}
+ if(m.so&&gt>soT){h+=`<li class="ph">Серия буллитов</li>`;const n=m.so.length;m.so.forEach((a,j)=>{if(gt>=soT+3*(j+1)/(n+1))h+=`<li class="${a.s?'op':'us'}"><span>${Math.floor(j/2)+1}-й</span><span>${a.s&&m.b.c?flag(m.b.c):''}${esc(a.p.p.sn)} — ${a.ok?'<b>забил</b>':'не забил'}</span><span></span></li>`})}
  if(fin)h+=`<li class="ph">Штрафное время: ${m.pim[0]} — ${m.pim[1]} мин</li>`;
  return h}
 function liveHTML(g){const m=g.m;return`<div class="live" id="live"><p class="ks">${g.lab} · <span class="onair">в эфире</span></p>
- <div class="sb"><div class="tm"><span class="tn">Ваша сборная</span></div><div class="big" id="lvS">0:0</div><div class="tm r">${flag(m.b.c)}<span class="tn">${esc(m.b.name)}</span></div></div>
+ <div class="sb"><div class="tm">${m.a.c?flag(m.a.c):''}<span class="tn">${esc(m.a.name)}</span></div><div class="big" id="lvS">0:0</div><div class="tm r">${m.b.c?flag(m.b.c):''}<span class="tn">${esc(m.b.name)}</span></div></div>
  <div class="clk" id="lvC"></div><div class="bar"><i id="lvP"></i></div><div class="pp" id="lvPP"></div><ol class="evs feed" id="lvF"></ol>
  ${g.co.length?`<p class="ks">Другие матчи ${g.po?'стадии':'тура'}</p>${g.co.map((c,j)=>`<div class="ko"><span>${nm(c.a)}</span><b id="lvO${j}">0:0</b><span>${nm(c.b)}</span></div>`).join('')}`:''}</div>`}
 function gameHTML(g,i,open){const m=g.m,w=m.ga>m.gb;
  return`<details class="game ${w?'W':'L'}" id="g${i}" ${open?'open':''}><summary><span class="gl">${g.lab}<b>${flag(m.b.c)}<span class="nm">${esc(m.b.name)}</span></b></span><span class="score">${m.ga}:${m.gb}${m.x?'<small> '+m.x+'</small>':''}</span></summary><ol class="evs">${logHTML(m,1e9,true)}</ol></details>`}
+function teamFromDraft(P,name){const cp=chem(P.L);return{name,c:'',...stats(P.L,cp,P.style),tempo:[.88,1,1.12][P.style],ro:P.L.map((x,k)=>({...x,k}))}}
+function seriesGameHTML(g,i){const m=g.m,w=m.ga>m.gb;
+ return`<details class="game ${w?'W':'L'}"><summary><span class="gl">${g.lab}<b><span class="nm">${esc(m.a.name)} — ${esc(m.b.name)}</span></b></span><span class="score">${m.ga}:${m.gb}${m.x?'<small> '+m.x+'</small>':''}</span></summary><ol class="evs">${logHTML(m,1e9,true)}</ol></details>`}
+function pSeries(){const S=st.series,SS=[['Оборона','меньше голов, крепче у своих ворот'],['Баланс','без перекосов'],['Атака','больше бросков и голов в обе стороны']];
+ if(S.stage==='done'){const w=S.wins[0]>S.wins[1]?1:2;
+  return`<div class="res"><div class="disc m1">🏆</div><div><h2>Игрок ${w} выигрывает серию</h2><p>Счёт по матчам ${S.wins[0]}:${S.wins[1]}</p></div></div>
+  <div class="acts"><button class="btn sec" data-act="new">Новый драфт</button></div>
+  <h3 class="tt">Матчи серии</h3>${S.G.map((g,i)=>seriesGameHTML(g,i)).join('')}`}
+ if(S.stage==='live')return`<div class="drhead"><span>Суперсерия · счёт ${S.wins[0]}:${S.wins[1]}</span><span>матч <b>${S.gi+1}</b> из 5</span></div>${liveHTML(LV.g)}<div class="acts"><button class="btn" data-act="skip">Пропустить матч</button><button class="btn sec" data-act="spd">×${SPD}</button></div>${S.G.length?`<h3 class="tt">Прошлые матчи</h3>${S.G.map((g,i)=>seriesGameHTML(g,i)).join('')}`:''}`;
+ const picker=(idx)=>`<p class="ks">Игрок ${idx+1} — тактика</p><div class="styles">${SS.map((d,i)=>`<button class="mode" data-act="pstyle" data-i="${idx}" data-s="${i}" aria-pressed="${st.P[idx].style===i}"><b>${d[0]}</b><span>${d[1]}</span></button>`).join('')}</div>`;
+ return`<h2 class="ph">Суперсерия · счёт ${S.wins[0]}:${S.wins[1]}</h2><p class="lead">Матч ${S.gi+1} из 5. Перед каждым матчем оба игрока могут сменить тактику.</p>
+ ${picker(0)}${picker(1)}
+ <button class="btn big" data-act="playgame">Играть матч ${S.gi+1}</button>
+ ${S.G.length?`<h3 class="tt">Прошлые матчи</h3>${S.G.map((g,i)=>seriesGameHTML(g,i)).join('')}`:''}`}
 function tableHTML(G,R,n,t){const rows=table(G,R,n);return`<h3 class="tt">${t}${n<7?` · после ${n} тур.`:''}</h3><div class="scroll"><table><thead><tr><th>#</th><th>Команда</th><th>И</th><th>В</th><th>П</th><th>Ш</th><th>О</th></tr></thead><tbody>${rows.map((x,i)=>`<tr class="${x.t.me?'me':''}${i===3?' cut':''}"><td>${i+1}</td><td>${nm(x.t)}</td><td>${x.gp}</td><td>${x.w+x.ow}</td><td>${x.l+x.ol}</td><td>${x.gf}:${x.ga}</td><td><b>${x.pts}</b></td></tr>`).join('')}</tbody></table></div>`}
 function koHTML(m,showScore){const W=m.ga>m.gb;return`<div class="ko"><span class="${showScore&&W?'win':''}">${nm(m.a)}</span><b>${showScore?m.ga+':'+m.gb+(m.x?' '+m.x:''):'—'}</b><span class="${showScore&&!W?'win':''}">${nm(m.b)}</span></div>`}
 function pTour(){const s=SQ[st.cur],T=st.T,n=T.G.length,rv=Math.min(st.rev,n),done=rv>=n&&!LV,shown=T.G.slice(0,rv),stage=done?3:shown.length?shown[shown.length-1].po:0;
@@ -519,7 +539,6 @@ function pTour(){const s=SQ[st.cur],T=st.T,n=T.G.length,rv=Math.min(st.rev,n),do
   const top=Object.values(sc).sort((a,b)=>(b.g+b.a)-(a.g+a.a)||b.g-a.g).slice(0,5);
   h+=`<div class="res"><div class="disc ${c}">${d}</div><div><h2>${t}</h2><p>Побед ${wins} из ${n} · шайбы ${gf}:${ga}${T.place===9?` · ${T.gpos}-е место в группе`:''}</p>${wins===10?'<span class="badge">Идеальный турнир: 10 из 10</span>':''}</div></div>
   <div class="acts"><button class="btn" data-act="copy">Скопировать результат</button><button class="btn sec" data-act="again">Переиграть турнир</button><button class="btn sec" data-act="new">Новый драфт</button></div>
-  ${st.daily&&st.runs>0?'<p class="why">Это повторный прогон — в зачёт ежедневного вызова идёт первый.</p>':''}
   ${top.length?`<h3 class="tt">Бомбардиры команды</h3><div class="sc">${top.map(x=>`<span>${esc(x.n)}</span><span>${x.g}+${x.a}=${x.g+x.a}</span>`).join('')}</div>`:''}`}
  else h+=`<div class="drhead"><span>${s.ty==='OL'?rings():''}${s.ty==='OL'?'Олимпиада':'Чемпионат мира'} · ${LV?`игра <b>${LV.i+1}</b>`:`сыграно <b>${rv}</b>`}</span><span>побед ${wins} · шайбы ${gf}:${ga}</span></div>${LV?liveHTML(LV.g):''}<div class="acts">${LV?`<button class="btn" data-act="skip">Пропустить матч</button><button class="btn sec" data-act="spd">×${SPD}</button>`:'<button class="btn" data-act="next">Следующий матч</button>'}<button class="btn sec" data-act="all">Показать всё</button></div>`;
  h+=shown.length?`<h3 class="tt">Матчи</h3>`+shown.map((g,i)=>gameHTML(g,i,i===rv-1&&!done&&!LV)).join(''):'';
@@ -530,7 +549,7 @@ function pTour(){const s=SQ[st.cur],T=st.T,n=T.G.length,rv=Math.min(st.rev,n),do
   if(stage>=2)h+=`<p class="ks">Финал</p>${koHTML(T.fin,stage>=3)}<p class="ks">Матч за бронзу</p>${koHTML(T.br,stage>=3)}`}
  return h}
 function render(){document.body.className='ph-'+(st?st.phase:'setup');renderStats();renderRink();renderSel();
- $('#panel').innerHTML=!st?pSetup():st.phase==='draft'?pDraft():st.phase==='ready'?pReady():pTour()}
+ $('#panel').innerHTML=!st?pSetup():st.phase==='draft'?pDraft():st.phase==='handoff'?pHandoff():st.phase==='ready'?pReady():st.phase==='series'?pSeries():pTour()}
 
 function shareText(){const T=st.T,w=T.G.filter(g=>g.m.ga>g.m.gb).length,gf=T.G.reduce((a,g)=>a+g.m.ga,0),ga=T.G.reduce((a,g)=>a+g.m.gb,0),L=st.L,s=k=>L[k].p.sn;
  const pt=PLACE[T.place][0];return`Две пятёрки — ${pt}${pt.endsWith('!')?'':'.'} Побед ${w} из ${T.G.length}, шайбы ${gf}:${ga}.\n1-я: ${s(0)} – ${s(1)} – ${s(2)} / ${s(3)} – ${s(4)}\n2-я: ${s(5)} – ${s(6)} – ${s(7)} / ${s(8)} – ${s(9)}\nВратарь: ${s(10)}\nКод драфта: ${st.seed}`}
@@ -540,8 +559,8 @@ function copy(){const t=shareText(),fb=()=>{openSheet('Результат',`<tex
 
 document.addEventListener('click',e=>{if(e.target.id==='sheet'){closeSheet();return}const b=e.target.closest('[data-act]');if(!b||b.disabled)return;const a=b.dataset.act;
  if(a==='mode'){ui.mode=b.dataset.m;render()}
- else if(a==='start')start(ui.mode==='D'?'D'+today():ui.mode+newCode());
- else if(a==='code'){const v=$('#codeIn').value.trim().toUpperCase().replace(/\s/g,'');if(/^[CAD][A-Z0-9]{4,12}$/.test(v))start(v);else $('#codeErr').textContent='Код начинается с C, A или D, например C7KQ2X.'}
+ else if(a==='start')start(ui.mode+newCode());
+ else if(a==='code'){const v=$('#codeIn').value.trim().toUpperCase().replace(/\s/g,'');if(/^[CS][A-Z0-9]{4,12}$/.test(v))start(v);else $('#codeErr').textContent='Код начинается с C или S, например C7KQ2X.'}
  else if(a==='reroll'){if(st.rr>0){st.rr--;st.k++;st.pick=null;draw();render()}}
  else if(a==='pick')selectPlayer(SQ[st.cur].pl[+b.dataset.p]);
  else if(a==='place')place(+b.dataset.k);
@@ -551,13 +570,16 @@ document.addEventListener('click',e=>{if(e.target.id==='sheet'){closeSheet();ret
  else if(a==='close')closeSheet();
  else if(a==='style'){st.style=+b.dataset.s;render()}
  else if(a==='go')runTour();
- else if(a==='next')startLive();
+ else if(a==='next')startLive(st.T.G[st.rev]);
  else if(a==='skip'){if(LV){updLive(1);endLive()}}
  else if(a==='spd')toggleSpd();
  else if(a==='all'){stopLive();st.rev=st.T.G.length;render()}
  else if(a==='again'){st.runs++;runTour()}
  else if(a==='new'){stopLive();st=null;ui.mode='C';render();scrollTo({top:0})}
- else if(a==='copy')copy()});
+ else if(a==='copy')copy();
+ else if(a==='handoffGo'){st.phase='draft';draw();render()}
+ else if(a==='pstyle'){st.P[+b.dataset.i].style=+b.dataset.s;render()}
+ else if(a==='playgame'){const S=st.series,TA=teamFromDraft(st.P[0],'Игрок 1'),TB=teamFromDraft(st.P[1],'Игрок 2'),m=play(TA,TB,rngOf(st.seed+'|SS|'+S.gi),1,true);S.stage='live';startLive({lab:`Матч ${S.gi+1} из 5`,m,po:0,co:[]})}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#sheet').hidden)closeSheet();if(e.key==='Enter'&&e.target.id==='codeIn')document.querySelector('[data-act=code]').click()});
 const np=new Set(SQ.flatMap(s=>s.pl.map(p=>p.n))).size,ys=SQ.map(s=>s.y);
 $('#dbline').textContent=`${new Set(SQ.map(s=>s.c)).size} сборных · ${SQ.length} составов · ${np} игроков · ${Math.min(...ys)}–${Math.max(...ys)}`;
