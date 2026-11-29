@@ -461,14 +461,15 @@ function tickLive(){if(!LV)return;const f=Math.min(1,(LV.acc+(performance.now()-
 function endLive(){clearInterval(LT);LT=null;LV=null;st.rev++;render()}
 function toggleSpd(){if(LV){LV.acc+=(performance.now()-LV.t0)*SPD;LV.t0=performance.now()}SPD=SPD===1?2:SPD===2?4:1;render()}
 const scoreAt=(m,gt)=>{let a=0,b=0;m.E.forEach(e=>{if(e.k==='g'&&e.t<=gt)e.s?b++:a++});return[a,b]};
-function updLive(f){const g=LV.g,m=g.m,gt=f*m.dur,s=scoreAt(m,gt),soT=60+m.ot;
+const gtAt=(f,m)=>{const extra=m.dur-60;if(extra<=0)return f*60;const rs=.6;return f<=rs?f/rs*60:60+(f-rs)/(1-rs)*extra};
+function updLive(f){const g=LV.g,m=g.m,gt=gtAt(f,m),s=scoreAt(m,gt),soT=60+m.ot;
  $('#lvS').textContent=s[0]+':'+s[1];
  $('#lvC').textContent=f>=1?'Матч завершён'+(m.x==='ОТ'?' в овертайме':m.x==='Б'?' по буллитам':''):m.so&&gt>soT?'Серия буллитов':gt>60?'Овертайм · '+clk(gt):PER[perOf(gt)]+' · '+clk(gt);
  $('#lvP').style.width=(f*100)+'%';
  const act=gt>60||f>=1?[]:m.E.filter(e=>e.k==='p'&&!e.ms&&e.t<=gt&&gt<e.end),n=[0,1].map(q=>Math.min(2,act.filter(e=>e.s===q).length));
  $('#lvPP').innerHTML=act.length?(n[0]!==n[1]?`<b>Большинство: ${n[0]<n[1]?'Ваша сборная':esc(m.b.name)} ${5-Math.min(n[0],n[1])}×${5-Math.max(n[0],n[1])}</b> · `:'')+act.map(e=>`${e.s?flag(m.b.c):''}${esc(e.p.p.sn)} ${e.lab} мин — до ${clk(e.end)}`).join(' · '):(gt>60&&f<1&&!(m.so&&gt>soT)?'Три на три':'&nbsp;');
  const h=logHTML(m,gt,f>=1);if(h!==LV.last){const F=$('#lvF');F.innerHTML=h;LV.last=h;F.scrollTop=F.scrollHeight}
- g.co.forEach((c,j)=>{const x=scoreAt(c,f*c.dur);$('#lvO'+j).textContent=x[0]+':'+x[1]+(f>=1&&c.x?' '+c.x:'')})}
+ g.co.forEach((c,j)=>{const x=scoreAt(c,gtAt(f,c));$('#lvO'+j).textContent=x[0]+':'+x[1]+(f>=1&&c.x?' '+c.x:'')})}
 
 const PLACE={1:['Чемпионы мира!','m1','1'],2:['Серебро','m2','2'],3:['Бронза','m3','3'],4:['4-е место','m4','4'],5:['Вылет в 1/4 финала','m4','¼'],9:['Не вышли из группы','m4','—']};
 const nm=t=>t.me?'<b>Ваша сборная</b>':flag(t.c)+' '+esc(t.name);
