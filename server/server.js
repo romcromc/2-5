@@ -41,6 +41,7 @@ function createRoom() {
     slots: { 1: null, 2: null },
     squads: { 1: null, 2: null },
     styles: { 1: 1, 2: 1 },
+    pickedGi: { 1: -1, 2: -1 }, // на каком номере матча этот слот последний раз явно выбрал тактику
     gi: 0,
     wins: [0, 0],
     matches: [],
@@ -66,6 +67,7 @@ function stateFor(room, slot) {
     online: { 1: !!(room.slots[1] && room.slots[1].online), 2: !!(room.slots[2] && room.slots[2].online) },
     squads: room.squads,
     styles: room.styles,
+    picked: { 1: room.pickedGi[1] === room.gi, 2: room.pickedGi[2] === room.gi },
     gi: room.gi,
     wins: room.wins,
     matches: room.matches,
@@ -169,15 +171,12 @@ function handle(ws, m) {
   if (m.t === 'style') {
     const v = m.style | 0;
     room.styles[me] = v >= 0 && v <= 2 ? v : 1;
-    return broadcast(room);
-  }
-
-  if (m.t === 'start') {
-    if (m.gi !== room.gi) return;
-    if (!room.squads[1] || !room.squads[2]) return;
-    if (room.liveGi === room.gi) return; // уже запущен
-    room.liveGi = room.gi;
-    room.liveStyles = { 1: room.styles[1], 2: room.styles[2] };
+    room.pickedGi[me] = room.gi; // явный выбор — засчитывается как готовность играть этот матч
+    if (room.squads[1] && room.squads[2] && room.liveGi !== room.gi &&
+        room.pickedGi[1] === room.gi && room.pickedGi[2] === room.gi) {
+      room.liveGi = room.gi;
+      room.liveStyles = { 1: room.styles[1], 2: room.styles[2] };
+    }
     return broadcast(room);
   }
 

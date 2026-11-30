@@ -413,26 +413,25 @@ function netMsg(m){
  if(m.t==='error'){pendingResume=null;netSetErr(m.msg||'Ошибка сервера');return}
  if(m.t==='created'||m.t==='joined'){
   st={seed:'S'+m.code,mode:'S',k:0,rr:3,drawn:[],L:Array(11).fill(null),style:1,phase:'draft',runs:0,cur:0,sel:null,pick:null,pop:-1,
-   net:{slot:m.slot,code:m.code,token:m.token,online:{1:false,2:false},squads:{1:null,2:null},styles:{1:1,2:1},
+   net:{slot:m.slot,code:m.code,token:m.token,online:{1:false,2:false},squads:{1:null,2:null},styles:{1:1,2:1},picked:{1:false,2:false},
     gi:0,wins:[0,0],matches:[],liveGi:-1,liveStyles:null,ranGi:-1},G:[]};
   netErr='';LS.set('dp_net',{code:m.code,slot:m.slot,token:m.token});
   draw();render();scrollTo({top:0,behavior:reduce?'auto':'smooth'});return}
  if(m.t==='resumed'){const rs=pendingResume;pendingResume=null;if(!rs)return;
   st={seed:'S'+rs.code,mode:'S',k:0,rr:3,drawn:[],L:Array(11).fill(null),style:1,phase:'wait',runs:0,cur:0,sel:null,pick:null,pop:-1,
-   net:{slot:rs.slot,code:rs.code,token:rs.token,online:{1:false,2:false},squads:{1:null,2:null},styles:{1:1,2:1},
+   net:{slot:rs.slot,code:rs.code,token:rs.token,online:{1:false,2:false},squads:{1:null,2:null},styles:{1:1,2:1},picked:{1:false,2:false},
     gi:0,wins:[0,0],matches:[],liveGi:-1,liveStyles:null,ranGi:-1},G:[]};
   netErr='';render();return}
  if(m.t==='state'){
   if(!st||!st.net)return;const N=st.net;
-  N.online=m.online;N.squads=m.squads;N.styles=m.styles;N.gi=m.gi;N.wins=m.wins;N.matches=m.matches;
+  N.online=m.online;N.squads=m.squads;N.styles=m.styles;N.picked=m.picked;N.gi=m.gi;N.wins=m.wins;N.matches=m.matches;
   N.liveGi=m.liveGi;N.liveStyles=m.liveStyles;
   if(st.phase==='wait'&&N.squads[1]&&N.squads[2])st.phase='series';
   if(st.phase==='series'&&N.liveGi===N.gi&&N.liveGi>=0&&N.ranGi!==N.liveGi)netRunMatch();
   if(N.gi>=5)LS.set('dp_net',null);
   render();return}}
 function netSquadDone(){st.net.squads[st.net.slot]=serializeL(st.L);netSend({t:'squad',L:serializeL(st.L)});st.phase='wait';render()}
-function netSetStyle(s){st.style=s;st.net.styles[st.net.slot]=s;netSend({t:'style',style:s});render()}
-function netStartMatch(){netSend({t:'start',gi:st.net.gi})}
+function netSetStyle(s){st.style=s;st.net.styles[st.net.slot]=s;st.net.picked[st.net.slot]=true;netSend({t:'style',style:s});render()}
 function teamOfSlot(k){return teamFromDraft({L:deserializeL(st.net.squads[k]),style:st.net.liveStyles[k]},'Игрок '+k)}
 function netRunMatch(){const N=st.net,gi=N.liveGi;N.ranGi=gi;
  const TA=teamOfSlot(1),TB=teamOfSlot(2),m=play(TA,TB,rngOf(st.seed+'|SS|'+gi),1,true);
@@ -518,7 +517,17 @@ function slotHTML(k){const x=st&&st.L[k],s=SL[k];
   return`<button class="slot empty${cue?' cue':''}" data-k="${k}" ${cue?'data-act="place"':'tabindex="-1"'} aria-label="${slotName(k)}: пусто${cue?' — поставить '+esc(st.pick.sn):''}"><span class="lab">${s.a}</span></button>`}
  const sq=SQ[x.p.sq],cls=showR()?tier(x.r):'';return`<button class="slot ${cls}${st.pop===k?' pop':''}" data-act="slot" data-k="${k}" aria-label="${esc(x.p.n)}, ${slotName(k)}"><span class="rt">${showR()?x.r:'?'}</span><span class="sn">${esc(x.p.sn)}</span><span class="mt">${flag(sq.c)}’${String(sq.y).slice(2)}</span></button>`}
 function renderSel(){const n=$('#selnote');if(!n)return;if(st&&st.phase==='draft'&&st.pick){n.hidden=false;n.innerHTML=`Выбран <b>${esc(st.pick.sn)}</b> — нажмите на подсвеченную позицию на площадке. <button class="btn sec" data-act="cancelSel" style="margin-left:8px;min-height:30px;padding:4px 10px">Отмена</button>`}else n.hidden=true}
-function renderRink(){const la=ks=>{if(!st||!showR())return'';const v=ks.map(k=>st.L[k]).filter(Boolean);return v.length===5?' · '+Math.round(v.reduce((a,x)=>a+x.r,0)/5):''};
+function slotHTMLOf(L,k,pop){const x=L[k],s=SL[k];
+ if(!x)return`<button class="slot empty" tabindex="-1" aria-label="${slotName(k)}: пусто"><span class="lab">${s.a}</span></button>`;
+ const sq=SQ[x.p.sq],cls=tier(x.r);return`<button class="slot ${cls}${pop===k?' pop':''}" tabindex="-1" aria-label="${esc(x.p.n)}, ${slotName(k)}"><span class="rt">${x.r}</span><span class="sn">${esc(x.p.sn)}</span><span class="mt">${flag(sq.c)}’${String(sq.y).slice(2)}</span></button>`}
+function teamRinkHTML(L,title){const la=ks=>{const v=ks.map(k=>L[k]).filter(Boolean);return v.length===5?' · '+Math.round(v.reduce((a,x)=>a+x.r,0)/5):''};
+ return`<div class="ln"><div class="lt">${title?title+' · ':''}1-я пятёрка${la([0,1,2,3,4])}</div><div class="r3">${[0,1,2].map(k=>slotHTMLOf(L,k)).join('')}</div><div class="r2">${[3,4].map(k=>slotHTMLOf(L,k)).join('')}</div></div><div class="redl"><i></i></div><div class="ln"><div class="lt">2-я пятёрка${la([5,6,7,8,9])}</div><div class="r3">${[5,6,7].map(k=>slotHTMLOf(L,k)).join('')}</div><div class="r2">${[8,9].map(k=>slotHTMLOf(L,k)).join('')}</div></div><div class="bluel"></div><div class="gz"><div class="r1">${slotHTMLOf(L,10)}</div></div>`}
+function renderRink(){
+ if(st&&st.mode==='S'&&st.net&&st.net.squads[1]&&st.net.squads[2]&&(st.phase==='wait'||st.phase==='series')){
+  const L1=deserializeL(st.net.squads[1]),L2=deserializeL(st.net.squads[2]);
+  $('#rink').innerHTML=`<p class="ks">Игрок 1</p>${teamRinkHTML(L1,'')}<p class="ks" style="margin-top:14px;text-align:center">— на одном поле —</p><p class="ks">Игрок 2</p>${teamRinkHTML(L2,'')}`;
+  return}
+ const la=ks=>{if(!st||!showR())return'';const v=ks.map(k=>st.L[k]).filter(Boolean);return v.length===5?' · '+Math.round(v.reduce((a,x)=>a+x.r,0)/5):''};
  $('#rink').innerHTML=`<div class="ln"><div class="lt">1-я пятёрка${la([0,1,2,3,4])}</div><div class="r3">${[0,1,2].map(slotHTML).join('')}</div><div class="r2">${[3,4].map(slotHTML).join('')}</div></div><div class="redl"><i></i></div><div class="ln"><div class="lt">2-я пятёрка${la([5,6,7,8,9])}</div><div class="r3">${[5,6,7].map(slotHTML).join('')}</div><div class="r2">${[8,9].map(slotHTML).join('')}</div></div><div class="bluel"></div><div class="gz"><div class="r1">${slotHTML(10)}</div></div>`;if(st)st.pop=-1;drawChem()}
 function drawChem(){const rink=$('#rink');if(!rink||!st||filled()<2)return;
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('aria-hidden','true');
@@ -580,11 +589,13 @@ function pSeries(){const N=st.net,SS=[['Оборона','меньше голов
   <div class="acts"><button class="btn sec" data-act="new">Новый драфт</button></div>
   ${past()}`}
  if(N.ranGi===N.gi)return`<h2 class="ph">Суперсерия · счёт ${N.wins[0]}:${N.wins[1]}</h2><p class="lead">Матч ${N.gi+1} сыгран, ждём, пока завершится у соперника...</p>${past()}`;
- const oth=N.slot===1?2:1;
- return`<h2 class="ph">Суперсерия · счёт ${N.wins[0]}:${N.wins[1]}</h2><p class="lead">Матч ${N.gi+1} из 5. Выберите свою тактику — соперник (игрок ${oth}) ${N.online[oth]?'на связи':'сейчас не на связи'}.</p>
- <p class="ks">Ваша тактика (игрок ${N.slot})</p><div class="styles">${SS.map((d,i)=>`<button class="mode" data-act="netstyle" data-s="${i}" aria-pressed="${st.style===i}"><b>${d[0]}</b><span>${d[1]}</span></button>`).join('')}</div>
- <p class="ks">Тактика соперника (игрок ${oth})</p><div class="styles">${SS.map((d,i)=>`<button class="mode" aria-pressed="${N.styles[oth]===i}" disabled><b>${d[0]}</b><span>${d[1]}</span></button>`).join('')}</div>
- <button class="btn big" data-act="netplay">Играть матч ${N.gi+1}</button>
+ const oth=N.slot===1?2:1,mine=N.picked[N.slot],theirs=N.picked[oth];
+ const lead=!mine?'Выберите свою тактику — матч начнётся сам, как только тактику выберут оба игрока.':
+  !theirs?`Тактика выбрана. Ждём игрока ${oth} — он ${N.online[oth]?'на связи':'сейчас не на связи'}...`:
+  'Оба готовы — матч вот-вот начнётся...';
+ return`<h2 class="ph">Суперсерия · счёт ${N.wins[0]}:${N.wins[1]}</h2><p class="lead">Матч ${N.gi+1} из 5. ${lead}</p>
+ <p class="ks">Ваша тактика (игрок ${N.slot})${mine?' · выбрана':''}</p><div class="styles">${SS.map((d,i)=>`<button class="mode" data-act="netstyle" data-s="${i}" aria-pressed="${mine&&st.style===i}"><b>${d[0]}</b><span>${d[1]}</span></button>`).join('')}</div>
+ <p class="ks">Тактика соперника (игрок ${oth})${theirs?' · выбрана':' · ещё не выбрал'}</p><div class="styles">${SS.map((d,i)=>`<button class="mode" aria-pressed="${theirs&&N.styles[oth]===i}" disabled><b>${d[0]}</b><span>${d[1]}</span></button>`).join('')}</div>
  ${past()}`}
 function tableHTML(G,R,n,t){const rows=table(G,R,n);return`<h3 class="tt">${t}${n<7?` · после ${n} тур.`:''}</h3><div class="scroll"><table><thead><tr><th>#</th><th>Команда</th><th>И</th><th>В</th><th>П</th><th>Ш</th><th>О</th></tr></thead><tbody>${rows.map((x,i)=>`<tr class="${x.t.me?'me':''}${i===3?' cut':''}"><td>${i+1}</td><td>${nm(x.t)}</td><td>${x.gp}</td><td>${x.w+x.ow}</td><td>${x.l+x.ol}</td><td>${x.gf}:${x.ga}</td><td><b>${x.pts}</b></td></tr>`).join('')}</tbody></table></div>`}
 function koHTML(m,showScore){const W=m.ga>m.gb;return`<div class="ko"><span class="${showScore&&W?'win':''}">${nm(m.a)}</span><b>${showScore?m.ga+':'+m.gb+(m.x?' '+m.x:''):'—'}</b><span class="${showScore&&!W?'win':''}">${nm(m.b)}</span></div>`}
