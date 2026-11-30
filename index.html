@@ -27,7 +27,7 @@ button{font:inherit;color:inherit}
 .sub{margin:4px 0 0;color:var(--mut)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,12px) 32px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 @media(min-width:900px){.wrap{grid-template-columns:minmax(0,440px) minmax(0,1fr);align-items:start}.boardcol{position:sticky;top:12px}}
-@media(max-width:899px){body.ph-draft .panel,body.ph-tour .panel,body.ph-series .panel,body.ph-handoff .panel{order:-1}}
+@media(max-width:899px){body.ph-draft .panel,body.ph-tour .panel,body.ph-series .panel,body.ph-wait .panel{order:-1}}
 .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:10px}
 .st{background:var(--pan);border-radius:12px;padding:6px 2px;text-align:center}
 .st b{display:block;font:22px/1.15 'Russo One',sans-serif}
@@ -377,20 +377,69 @@ const filled=()=>st.L.filter(Boolean).length;
 const today=()=>{const d=new Date();return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')};
 const newCode=()=>{const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<5;i++)s+=A[Math.floor(Math.random()*A.length)];return s};
 const slotName=k=>SL[k].t==='G'?'Вратарь':`${SL[k].l}-я пятёрка · ${PN[SL[k].t]}`;
+// в Суперсерии оба игрока драфтят по одному и тому же коду комнаты — без номера слота в ключе RNG
+// каждый получил бы одну и ту же последовательность сборных и почти одинаковые составы
+const draftSeed=()=>st.mode==='S'?st.seed+'|P'+(st.net?st.net.slot:1):st.seed;
 
-function start(seed){const S=seed[0]==='S';st={seed,mode:S?'S':'C',daily:false,k:0,rr:3,drawn:[],L:Array(11).fill(null),style:1,phase:'draft',runs:0,cur:0,sel:null,pick:null,pop:-1,turn:S?1:0,P:S?[]:null};draw();render();scrollTo({top:0,behavior:reduce?'auto':'smooth'})}
-function draw(){const u=used(),ok=s=>s.pl.some(p=>!u.has(p.n)&&freeFor(p).length);const r=rngOf(st.seed+'|'+filled()+'|'+st.k);const i0=Math.floor(r()*SQ.length);
+function start(seed){st={seed,mode:'C',daily:false,k:0,rr:3,drawn:[],L:Array(11).fill(null),style:1,phase:'draft',runs:0,cur:0,sel:null,pick:null,pop:-1};draw();render();scrollTo({top:0,behavior:reduce?'auto':'smooth'})}
+function draw(){const u=used(),ok=s=>s.pl.some(p=>!u.has(p.n)&&freeFor(p).length);const r=rngOf(draftSeed()+'|'+filled()+'|'+st.k);const i0=Math.floor(r()*SQ.length);
  for(let t=0;t<SQ.length;t++){const j=(i0+t)%SQ.length;if(!st.drawn.includes(j)&&ok(SQ[j])){st.cur=j;st.drawn.push(j);return}}st.cur=i0}
 
 function openSheet(t,b){$('#shT').textContent=t;$('#shB').innerHTML=b;$('#sheet').hidden=false;document.body.classList.add('lock');const f=$('#shB button');f&&f.focus()}
 function closeSheet(){$('#sheet').hidden=true;document.body.classList.remove('lock');st&&(st.sel=null)}
 function selectPlayer(p){st.pick=st.pick===p?null:p;render();if(st.pick){const el=$('#rink');el&&el.scrollIntoView({behavior:reduce?'auto':'smooth',block:'center'})}}
 function place(k){const p=st.pick;if(!p||st.L[k]||eff(p,k)==null)return;st.L[k]={p,r:eff(p,k)};st.pop=k;st.pick=null;st.k=0;
- if(filled()>=11){if(st.mode==='S')seriesDraftDone();else{st.phase='ready';render()}}else{draw();render();const el=$('#panel');el&&el.scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'})}}
-function seriesDraftDone(){st.P.push({L:st.L,style:1});
- if(st.P.length<2){st.turn=2;st.L=Array(11).fill(null);st.pick=null;st.drawn=[];st.k=0;st.rr=3;st.phase='handoff';render()}
- else{st.phase='series';st.series={wins:[0,0],G:[],gi:0,stage:'setup'};render()}}
-function pHandoff(){return`<h2 class="ph">Состав готов</h2><p class="lead">Игрок ${st.turn-1} собрал свою пятёрку. Передайте устройство игроку ${st.turn} — теперь он выбирает свой состав.</p><button class="btn big" data-act="handoffGo">Игрок ${st.turn}, начать драфт</button>`}
+ if(filled()>=11){if(st.mode==='S')netSquadDone();else{st.phase='ready';render()}}else{draw();render();const el=$('#panel');el&&el.scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'})}}
+
+/* ---------- Суперсерия: хост/код, живая комната на relay-сервере ---------- */
+const RELAY='wss://dve-pyatyorki-relay.onrender.com/ws';
+let sock=null,netErr='',pendingResume=null;
+function serializeL(L){return L.map(x=>x?{sq:x.p.sq,pi:SQ[x.p.sq].pl.indexOf(x.p),r:x.r}:null)}
+function deserializeL(a){return a.map(x=>x?{p:SQ[x.sq].pl[x.pi],r:x.r}:null)}
+
+function netEnsure(cb){if(sock&&sock.readyState===1){cb();return}
+ if(sock)try{sock.close()}catch(e){}
+ const ws=new WebSocket(RELAY);sock=ws;
+ ws.onopen=()=>cb();
+ ws.onclose=()=>{if(sock===ws){sock=null;if(st&&st.mode==='S'){if(st.net)st.net.online={1:false,2:false};netSetErr('Нет связи с сервером. Обновите страницу, чтобы продолжить.')}}};
+ ws.onerror=()=>{};
+ ws.onmessage=ev=>{let m;try{m=JSON.parse(ev.data)}catch{return}netMsg(m)};}
+function netSend(o){if(sock&&sock.readyState===1)sock.send(JSON.stringify(o))}
+function netSetErr(t){netErr=t;render()}
+function hostGame(){netSetErr('');netEnsure(()=>netSend({t:'create'}))}
+function joinGame(code){netSetErr('');netEnsure(()=>netSend({t:'join',code:code.replace(/^S/,'')}))}
+function netResume(rs){netSetErr('');pendingResume=rs;netEnsure(()=>netSend({t:'resume',code:rs.code,slot:rs.slot,token:rs.token}))}
+function netMsg(m){
+ if(m.t==='error'){pendingResume=null;netSetErr(m.msg||'Ошибка сервера');return}
+ if(m.t==='created'||m.t==='joined'){
+  st={seed:'S'+m.code,mode:'S',k:0,rr:3,drawn:[],L:Array(11).fill(null),style:1,phase:'draft',runs:0,cur:0,sel:null,pick:null,pop:-1,
+   net:{slot:m.slot,code:m.code,token:m.token,online:{1:false,2:false},squads:{1:null,2:null},styles:{1:1,2:1},
+    gi:0,wins:[0,0],matches:[],liveGi:-1,liveStyles:null,ranGi:-1},G:[]};
+  netErr='';LS.set('dp_net',{code:m.code,slot:m.slot,token:m.token});
+  draw();render();scrollTo({top:0,behavior:reduce?'auto':'smooth'});return}
+ if(m.t==='resumed'){const rs=pendingResume;pendingResume=null;if(!rs)return;
+  st={seed:'S'+rs.code,mode:'S',k:0,rr:3,drawn:[],L:Array(11).fill(null),style:1,phase:'wait',runs:0,cur:0,sel:null,pick:null,pop:-1,
+   net:{slot:rs.slot,code:rs.code,token:rs.token,online:{1:false,2:false},squads:{1:null,2:null},styles:{1:1,2:1},
+    gi:0,wins:[0,0],matches:[],liveGi:-1,liveStyles:null,ranGi:-1},G:[]};
+  netErr='';render();return}
+ if(m.t==='state'){
+  if(!st||!st.net)return;const N=st.net;
+  N.online=m.online;N.squads=m.squads;N.styles=m.styles;N.gi=m.gi;N.wins=m.wins;N.matches=m.matches;
+  N.liveGi=m.liveGi;N.liveStyles=m.liveStyles;
+  if(st.phase==='wait'&&N.squads[1]&&N.squads[2])st.phase='series';
+  if(st.phase==='series'&&N.liveGi===N.gi&&N.liveGi>=0&&N.ranGi!==N.liveGi)netRunMatch();
+  if(N.gi>=5)LS.set('dp_net',null);
+  render();return}}
+function netSquadDone(){st.net.squads[st.net.slot]=serializeL(st.L);netSend({t:'squad',L:serializeL(st.L)});st.phase='wait';render()}
+function netSetStyle(s){st.style=s;st.net.styles[st.net.slot]=s;netSend({t:'style',style:s});render()}
+function netStartMatch(){netSend({t:'start',gi:st.net.gi})}
+function teamOfSlot(k){return teamFromDraft({L:deserializeL(st.net.squads[k]),style:st.net.liveStyles[k]},'Игрок '+k)}
+function netRunMatch(){const N=st.net,gi=N.liveGi;N.ranGi=gi;
+ const TA=teamOfSlot(1),TB=teamOfSlot(2),m=play(TA,TB,rngOf(st.seed+'|SS|'+gi),1,true);
+ startLive({lab:`Матч ${gi+1} из 5`,m,po:0,co:[],gi})}
+function pWait(){const N=st.net,me=N.slot,oth=me===1?2:1;
+ return`<h2 class="ph">Состав готов</h2><p class="lead">Ваш состав собран и отправлен. ${N.squads[oth]?'Соперник тоже готов — сейчас начнётся серия.':`Ждём, пока соперник (игрок ${oth}) соберёт свой состав...`}</p>
+ <p class="why">Код комнаты: <b>S${N.code}</b></p>`}
 function openMove(k){const x=st.L[k];st.sel={mv:k};const ks=SL.map((_,j)=>j).filter(j=>j!==k&&eff(x.p,j)!=null&&(!st.L[j]||eff(st.L[j].p,k)!=null));
  openSheet(x.p.n,`<p class="why">Сейчас: ${slotName(k)}. Переставить или поменять местами:</p><div class="opts">${ks.map(j=>{const y=st.L[j];return`<button class="opt" data-act="move" data-k="${j}"><span>${slotName(j)} (${SL[j].a})${y?`<small style="color:var(--mut)">поменять с: ${esc(y.p.sn)}</small>`:'<small style="color:var(--mut)">свободно</small>'}</span><b>${showR()?eff(x.p,j):''}</b></button>`}).join('')}</div>`)}
 function doMove(j){const k=st.sel&&st.sel.mv;if(k==null)return;const x=st.L[k],y=st.L[j];st.L[j]={p:x.p,r:eff(x.p,j)};st.L[k]=y?{p:y.p,r:eff(y.p,k)}:null;st.pop=j;closeSheet();if(st.phase==='ready'&&filled()<11){st.phase='draft';st.k=0;draw()}render()}
@@ -444,7 +493,7 @@ function stopLive(){clearInterval(LT);LT=null;LV=null}
 function startLive(g){if(!st||LV)return;clearInterval(LT);LV={g,t0:performance.now(),acc:0,last:''};render();updLive(0);LT=setInterval(tickLive,100)}
 function tickLive(){if(!LV)return;const f=Math.min(1,(LV.acc+(performance.now()-LV.t0)*SPD)/10000);updLive(f);if(f>=1)endLive()}
 function endLive(){clearInterval(LT);LT=null;const g=LV.g;LV=null;
- if(st.mode==='S'){const S=st.series,win=g.m.ga>g.m.gb;S.G.push(g);S.wins[win?0:1]++;S.gi++;S.stage=S.gi>=5?'done':'setup'}
+ if(st.mode==='S'){st.G[g.gi]=g;netSend({t:'result',gi:g.gi,ga:g.m.ga,gb:g.m.gb,ot:g.m.x||''})}
  else st.rev++;
  render()}
 function toggleSpd(){if(LV){LV.acc+=(performance.now()-LV.t0)*SPD;LV.t0=performance.now()}SPD=SPD===1?2:SPD===2?4:1;render()}
@@ -482,17 +531,21 @@ function drawChem(){const rink=$('#rink');if(!rink||!st||filled()<2)return;
   svg.insertAdjacentHTML('beforeend',`<line x1="${pa[0].toFixed(1)}" y1="${pa[1].toFixed(1)}" x2="${pb[0].toFixed(1)}" y2="${pb[1].toFixed(1)}" stroke="${col}" stroke-width="${bonus===3?3:1.6}" stroke-linecap="round" opacity="${bonus===3?.85:.55}"/>`)})}
 addEventListener('resize',()=>{clearTimeout(drawChem.t);drawChem.t=setTimeout(()=>{if(st)drawChem()},150)});
 
-function pSetup(){const b=LS.get('dp_best'),g=LS.get('dp_gold')||0;
- const modes=[['C','Классика','рейтинги видны · 3 переброса'],['S','Суперсерия','вдвоём на одном устройстве · каждый собирает свой состав, затем 5 матчей подряд — перед каждым можно сменить тактику']];
- return`<h2 class="ph">Новый драфт</h2><p class="lead">${ui.mode==='S'?'Два игрока по очереди собирают свои составы — каждый проходит одиннадцать раундов, затем вы играете друг с другом серию из 5 матчей.':'В каждом раунде выпадает сборная с конкретного чемпионата мира — возьми из неё одного игрока. Одиннадцать раундов: две пятёрки и вратарь. Потом турнир: группа из восьми команд разных эпох и плей-офф.'}</p>
+function pSetup(){const b=LS.get('dp_best'),g=LS.get('dp_gold')||0,rs=LS.get('dp_net');
+ const modes=[['C','Классика','рейтинги видны · 3 переброса'],['S','Суперсерия','хост создаёт игру и получает код · второй игрок вводит код и присоединяется · каждый собирает свой состав, затем 5 матчей подряд — перед каждым можно сменить тактику']];
+ const sErr=netErr?`<p class="why" style="color:var(--red)">${esc(netErr)}</p>`:'';
+ return`<h2 class="ph">Новый драфт</h2><p class="lead">${ui.mode==='S'?'Один игрок создаёт игру и получает код, второй вводит код и присоединяется — каждый собирает свой состав на своём устройстве, затем вы играете серию из 5 матчей друг с другом.':'В каждом раунде выпадает сборная с конкретного чемпионата мира — возьми из неё одного игрока. Одиннадцать раундов: две пятёрки и вратарь. Потом турнир: группа из восьми команд разных эпох и плей-офф.'}</p>
  <div class="modes">${modes.map(([k,t,s])=>`<button class="mode" data-act="mode" data-m="${k}" aria-pressed="${ui.mode===k}"><b>${t}</b><span>${s}</span></button>`).join('')}</div>
- <button class="btn big" data-act="start">Начать драфт</button>
- <div class="codebox"><label for="codeIn">Играть по коду друга — те же сборные в тех же раундах</label><div class="row"><input id="codeIn" autocomplete="off" placeholder="например, C7KQ2X"><button class="btn sec" data-act="code">Играть</button></div><p id="codeErr" class="why"></p></div>
+ ${ui.mode==='S'?`<button class="btn big" data-act="hostGame">Создать игру</button>${sErr}
+ <div class="codebox"><label for="codeIn">У вас есть код — присоединиться к игре друга</label><div class="row"><input id="codeIn" autocomplete="off" placeholder="например, 7KQ2X"><button class="btn sec" data-act="code">Войти</button></div><p id="codeErr" class="why"></p></div>
+ ${rs?`<button class="btn sec" data-act="netResume">Продолжить игру (код ${esc(rs.code)})</button>`:''}`:
+ `<button class="btn big" data-act="start">Начать драфт</button>
+ <div class="codebox"><label for="codeIn">Играть по коду друга — те же сборные в тех же раундах</label><div class="row"><input id="codeIn" autocomplete="off" placeholder="например, C7KQ2X"><button class="btn sec" data-act="code">Играть</button></div><p id="codeErr" class="why"></p></div>`}
  <ul class="rules"><li>У каждого игрока своя фиксированная позиция — левый край, центр, правый край или левый/правый защитник. Поставить его можно только туда, выбор игрока сразу подсветит нужное место на площадке.</li><li>Сыгранность растёт, когда в одной пятёрке игроки одной страны (Чехословакия, Чехия и Словакия считаются одной страной), а сильнее всего — из одного состава; вратарь тоже считается — его связь со всеми полевыми игроками тоже даёт бонус. Связи между игроками показаны линиями на площадке: <b style="color:#2ecc71">зелёная</b> — один состав, <b style="color:#e0c43e">жёлтая</b> — одна страна.</li><li>Тап по игроку на площадке — переставить или поменять местами.</li></ul>
  ${b?`<p class="why">Лучший результат: ${PLACE[b.place][0].toLowerCase()}, побед ${b.w} из ${b.n}${g?` · золотых медалей: ${g}`:''}.</p>`:''}`}
 function pDraft(){const s=SQ[st.cur],u=used(),h=showR();
  const sec=(pos,t)=>{let ps=s.pl.filter(p=>p.pos===pos);ps=h?ps.sort((a,b)=>b.r-a.r):ps.sort((a,b)=>a.sn.localeCompare(b.sn));return`<div class="sec"><h3>${t}</h3>${ps.map(p=>{const i=s.pl.indexOf(p),dup=u.has(p.n),nf=!freeFor(p).length,sel=st.pick===p;return`<button class="pl ${h?tier(p.r):''}${sel?' sel':''}" data-act="pick" data-p="${i}" ${dup||nf?'disabled':''}><span class="chip">${h?p.r:'?'}</span><span class="nm">${esc(p.n)}</span><span class="ps">${dup?'уже в составе':nf?'нет места':SPS[p.sp]}</span></button>`}).join('')}</div>`};
- return`${st.mode==='S'?`<p class="ks">Игрок ${st.turn} собирает состав</p>`:''}<div class="drhead"><span>Раунд <b>${filled()+1}</b> из 11</span><span>код ${esc(st.seed)}</span></div>
+ return`${st.mode==='S'?`<p class="ks">Вы — игрок ${st.net.slot} · код комнаты S${st.net.code}</p>`:''}<div class="drhead"><span>Раунд <b>${filled()+1}</b> из 11</span><span>${st.mode==='S'?`код S${esc(st.net.code)}`:`код ${esc(st.seed)}`}</span></div>
  <div class="draw">${flag(s.c)}<div><h2>${TEAMS[s.c]}${s.ty==='OL'?rings():''}</h2><p>${tourName(s)}${s.m?` <span class="tag m${s.m}">${MED[s.m]}</span>`:''}</p></div><button class="btn sec" data-act="reroll" ${st.rr?'':'disabled'}>Перебросить · ${st.rr}</button></div>
  ${sec('G','Вратари')}${sec('D','Защитники')}${sec('F','Нападающие')}`}
 function pReady(){const cp=chem(st.L),S=[['Оборона','меньше голов, крепче у своих ворот'],['Баланс','без перекосов'],['Атака','больше бросков и голов в обе стороны']];
@@ -519,17 +572,20 @@ function gameHTML(g,i,open){const m=g.m,w=m.ga>m.gb;
 function teamFromDraft(P,name){const cp=chem(P.L);return{name,c:'',...stats(P.L,cp,P.style),tempo:[.88,1,1.12][P.style],ro:P.L.map((x,k)=>({...x,k}))}}
 function seriesGameHTML(g,i){const m=g.m,w=m.ga>m.gb;
  return`<details class="game ${w?'W':'L'}"><summary><span class="gl">${g.lab}<b><span class="nm">${esc(m.a.name)} — ${esc(m.b.name)}</span></b></span><span class="score">${m.ga}:${m.gb}${m.x?'<small> '+m.x+'</small>':''}</span></summary><ol class="evs">${logHTML(m,1e9,true)}</ol></details>`}
-function pSeries(){const S=st.series,SS=[['Оборона','меньше голов, крепче у своих ворот'],['Баланс','без перекосов'],['Атака','больше бросков и голов в обе стороны']];
- if(S.stage==='done'){const w=S.wins[0]>S.wins[1]?1:2;
-  return`<div class="res"><div class="disc m1">🏆</div><div><h2>Игрок ${w} выигрывает серию</h2><p>Счёт по матчам ${S.wins[0]}:${S.wins[1]}</p></div></div>
+function pSeries(){const N=st.net,SS=[['Оборона','меньше голов, крепче у своих ворот'],['Баланс','без перекосов'],['Атака','больше бросков и голов в обе стороны']];
+ const past=()=>st.G.length?`<h3 class="tt">Прошлые матчи</h3>${st.G.map((g,i)=>g?seriesGameHTML(g,i):'').join('')}`:'';
+ if(LV)return`<div class="drhead"><span>Суперсерия · счёт ${N.wins[0]}:${N.wins[1]}</span><span>матч <b>${LV.g.gi+1}</b> из 5</span></div>${liveHTML(LV.g)}<div class="acts"><button class="btn" data-act="skip">Пропустить матч</button><button class="btn sec" data-act="spd">×${SPD}</button></div>${past()}`;
+ if(N.gi>=5){const w=N.wins[0]>N.wins[1]?1:2;
+  return`<div class="res"><div class="disc m1">🏆</div><div><h2>Игрок ${w} выигрывает серию</h2><p>Счёт по матчам ${N.wins[0]}:${N.wins[1]}</p></div></div>
   <div class="acts"><button class="btn sec" data-act="new">Новый драфт</button></div>
-  <h3 class="tt">Матчи серии</h3>${S.G.map((g,i)=>seriesGameHTML(g,i)).join('')}`}
- if(S.stage==='live')return`<div class="drhead"><span>Суперсерия · счёт ${S.wins[0]}:${S.wins[1]}</span><span>матч <b>${S.gi+1}</b> из 5</span></div>${liveHTML(LV.g)}<div class="acts"><button class="btn" data-act="skip">Пропустить матч</button><button class="btn sec" data-act="spd">×${SPD}</button></div>${S.G.length?`<h3 class="tt">Прошлые матчи</h3>${S.G.map((g,i)=>seriesGameHTML(g,i)).join('')}`:''}`;
- const picker=(idx)=>`<p class="ks">Игрок ${idx+1} — тактика</p><div class="styles">${SS.map((d,i)=>`<button class="mode" data-act="pstyle" data-i="${idx}" data-s="${i}" aria-pressed="${st.P[idx].style===i}"><b>${d[0]}</b><span>${d[1]}</span></button>`).join('')}</div>`;
- return`<h2 class="ph">Суперсерия · счёт ${S.wins[0]}:${S.wins[1]}</h2><p class="lead">Матч ${S.gi+1} из 5. Перед каждым матчем оба игрока могут сменить тактику.</p>
- ${picker(0)}${picker(1)}
- <button class="btn big" data-act="playgame">Играть матч ${S.gi+1}</button>
- ${S.G.length?`<h3 class="tt">Прошлые матчи</h3>${S.G.map((g,i)=>seriesGameHTML(g,i)).join('')}`:''}`}
+  ${past()}`}
+ if(N.ranGi===N.gi)return`<h2 class="ph">Суперсерия · счёт ${N.wins[0]}:${N.wins[1]}</h2><p class="lead">Матч ${N.gi+1} сыгран, ждём, пока завершится у соперника...</p>${past()}`;
+ const oth=N.slot===1?2:1;
+ return`<h2 class="ph">Суперсерия · счёт ${N.wins[0]}:${N.wins[1]}</h2><p class="lead">Матч ${N.gi+1} из 5. Выберите свою тактику — соперник (игрок ${oth}) ${N.online[oth]?'на связи':'сейчас не на связи'}.</p>
+ <p class="ks">Ваша тактика (игрок ${N.slot})</p><div class="styles">${SS.map((d,i)=>`<button class="mode" data-act="netstyle" data-s="${i}" aria-pressed="${st.style===i}"><b>${d[0]}</b><span>${d[1]}</span></button>`).join('')}</div>
+ <p class="ks">Тактика соперника (игрок ${oth})</p><div class="styles">${SS.map((d,i)=>`<button class="mode" aria-pressed="${N.styles[oth]===i}" disabled><b>${d[0]}</b><span>${d[1]}</span></button>`).join('')}</div>
+ <button class="btn big" data-act="netplay">Играть матч ${N.gi+1}</button>
+ ${past()}`}
 function tableHTML(G,R,n,t){const rows=table(G,R,n);return`<h3 class="tt">${t}${n<7?` · после ${n} тур.`:''}</h3><div class="scroll"><table><thead><tr><th>#</th><th>Команда</th><th>И</th><th>В</th><th>П</th><th>Ш</th><th>О</th></tr></thead><tbody>${rows.map((x,i)=>`<tr class="${x.t.me?'me':''}${i===3?' cut':''}"><td>${i+1}</td><td>${nm(x.t)}</td><td>${x.gp}</td><td>${x.w+x.ow}</td><td>${x.l+x.ol}</td><td>${x.gf}:${x.ga}</td><td><b>${x.pts}</b></td></tr>`).join('')}</tbody></table></div>`}
 function koHTML(m,showScore){const W=m.ga>m.gb;return`<div class="ko"><span class="${showScore&&W?'win':''}">${nm(m.a)}</span><b>${showScore?m.ga+':'+m.gb+(m.x?' '+m.x:''):'—'}</b><span class="${showScore&&!W?'win':''}">${nm(m.b)}</span></div>`}
 function pTour(){const s=SQ[st.cur],T=st.T,n=T.G.length,rv=Math.min(st.rev,n),done=rv>=n&&!LV,shown=T.G.slice(0,rv),stage=done?3:shown.length?shown[shown.length-1].po:0;
@@ -549,7 +605,7 @@ function pTour(){const s=SQ[st.cur],T=st.T,n=T.G.length,rv=Math.min(st.rev,n),do
   if(stage>=2)h+=`<p class="ks">Финал</p>${koHTML(T.fin,stage>=3)}<p class="ks">Матч за бронзу</p>${koHTML(T.br,stage>=3)}`}
  return h}
 function render(){document.body.className='ph-'+(st?st.phase:'setup');renderStats();renderRink();renderSel();
- $('#panel').innerHTML=!st?pSetup():st.phase==='draft'?pDraft():st.phase==='handoff'?pHandoff():st.phase==='ready'?pReady():st.phase==='series'?pSeries():pTour()}
+ $('#panel').innerHTML=!st?pSetup():st.phase==='draft'?pDraft():st.phase==='wait'?pWait():st.phase==='ready'?pReady():st.phase==='series'?pSeries():pTour()}
 
 function shareText(){const T=st.T,w=T.G.filter(g=>g.m.ga>g.m.gb).length,gf=T.G.reduce((a,g)=>a+g.m.ga,0),ga=T.G.reduce((a,g)=>a+g.m.gb,0),L=st.L,s=k=>L[k].p.sn;
  const pt=PLACE[T.place][0];return`Две пятёрки — ${pt}${pt.endsWith('!')?'':'.'} Побед ${w} из ${T.G.length}, шайбы ${gf}:${ga}.\n1-я: ${s(0)} – ${s(1)} – ${s(2)} / ${s(3)} – ${s(4)}\n2-я: ${s(5)} – ${s(6)} – ${s(7)} / ${s(8)} – ${s(9)}\nВратарь: ${s(10)}\nКод драфта: ${st.seed}`}
@@ -558,9 +614,13 @@ function copy(){const t=shareText(),fb=()=>{openSheet('Результат',`<tex
  try{navigator.clipboard.writeText(t).then(()=>toast('Скопировано'),fb)}catch(e){fb()}}
 
 document.addEventListener('click',e=>{if(e.target.id==='sheet'){closeSheet();return}const b=e.target.closest('[data-act]');if(!b||b.disabled)return;const a=b.dataset.act;
- if(a==='mode'){ui.mode=b.dataset.m;render()}
- else if(a==='start')start(ui.mode+newCode());
- else if(a==='code'){const v=$('#codeIn').value.trim().toUpperCase().replace(/\s/g,'');if(/^[CS][A-Z0-9]{4,12}$/.test(v))start(v);else $('#codeErr').textContent='Код начинается с C или S, например C7KQ2X.'}
+ if(a==='mode'){ui.mode=b.dataset.m;netSetErr('');render()}
+ else if(a==='start')start('C'+newCode());
+ else if(a==='hostGame')hostGame();
+ else if(a==='netResume'){const rs=LS.get('dp_net');if(rs)netResume(rs)}
+ else if(a==='code'){const v=$('#codeIn').value.trim().toUpperCase().replace(/\s/g,'');
+  if(ui.mode==='S'){if(/^S?[A-Z0-9]{4,12}$/.test(v))joinGame(v);else $('#codeErr').textContent='Код из 5 символов, например 7KQ2X.'}
+  else if(/^C[A-Z0-9]{4,12}$/.test(v))start(v);else $('#codeErr').textContent='Код начинается с C, например C7KQ2X.'}
  else if(a==='reroll'){if(st.rr>0){st.rr--;st.k++;st.pick=null;draw();render()}}
  else if(a==='pick')selectPlayer(SQ[st.cur].pl[+b.dataset.p]);
  else if(a==='place')place(+b.dataset.k);
@@ -575,11 +635,10 @@ document.addEventListener('click',e=>{if(e.target.id==='sheet'){closeSheet();ret
  else if(a==='spd')toggleSpd();
  else if(a==='all'){stopLive();st.rev=st.T.G.length;render()}
  else if(a==='again'){st.runs++;runTour()}
- else if(a==='new'){stopLive();st=null;ui.mode='C';render();scrollTo({top:0})}
+ else if(a==='new'){stopLive();if(sock){try{sock.close()}catch(e){}sock=null}LS.set('dp_net',null);st=null;ui.mode='C';render();scrollTo({top:0})}
  else if(a==='copy')copy();
- else if(a==='handoffGo'){st.phase='draft';draw();render()}
- else if(a==='pstyle'){st.P[+b.dataset.i].style=+b.dataset.s;render()}
- else if(a==='playgame'){const S=st.series,TA=teamFromDraft(st.P[0],'Игрок 1'),TB=teamFromDraft(st.P[1],'Игрок 2'),m=play(TA,TB,rngOf(st.seed+'|SS|'+S.gi),1,true);S.stage='live';startLive({lab:`Матч ${S.gi+1} из 5`,m,po:0,co:[]})}});
+ else if(a==='netstyle'){netSetStyle(+b.dataset.s)}
+ else if(a==='netplay')netStartMatch()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#sheet').hidden)closeSheet();if(e.key==='Enter'&&e.target.id==='codeIn')document.querySelector('[data-act=code]').click()});
 const np=new Set(SQ.flatMap(s=>s.pl.map(p=>p.n))).size,ys=SQ.map(s=>s.y);
 $('#dbline').textContent=`${new Set(SQ.map(s=>s.c)).size} сборных · ${SQ.length} составов · ${np} игроков · ${Math.min(...ys)}–${Math.max(...ys)}`;

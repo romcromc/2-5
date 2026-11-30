@@ -1,0 +1,16 @@
+{
+  "name": "dve-pyatyorki-relay",
+  "version": "1.0.0",
+  "description": "Релей для режима «Суперсерия» игры «Две пятёрки» — сводит двух игроков по коду комнаты",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.22.1"
+  }
+}
