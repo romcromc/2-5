@@ -392,7 +392,7 @@ function place(k){const p=st.pick;if(!p||st.L[k]||eff(p,k)==null)return;st.L[k]=
  if(filled()>=11){if(st.mode==='S')netSquadDone();else{st.phase='ready';render()}}else{draw();render();const el=$('#panel');el&&el.scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'})}}
 
 /* ---------- Суперсерия: хост/код, живая комната на relay-сервере ---------- */
-const RELAY='wss://dve-pyatyorki-relay.onrender.com/ws';
+const RELAY='wss://two-5-hgz0.onrender.com/ws';
 let sock=null,netErr='',pendingResume=null;
 function serializeL(L){return L.map(x=>x?{sq:x.p.sq,pi:SQ[x.p.sq].pl.indexOf(x.p),r:x.r}:null)}
 function deserializeL(a){return a.map(x=>x?{p:SQ[x.sq].pl[x.pi],r:x.r}:null)}
